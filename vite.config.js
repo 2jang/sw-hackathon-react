@@ -19,7 +19,7 @@ export default defineConfig({
       },
     }),
   ],
-  base: "./",
+  base: "/",
   resolve: {
     alias: [{ find: "@", replacement: "/src" }],
   },

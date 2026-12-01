@@ -20,55 +20,15 @@ const initialMessagesForDebugging = [
 // 디버깅 모드 활성화 여부 (true = 활성화, false = 비활성화)
 const DEBUG_MODE = false;
 
-// 🚀 더 안전한 버전 (추천): 자동 URL 감지 함수
-const getApiUrl = () => {
-    const currentHostname = window.location.hostname;
-    const currentPort = window.location.port;
-    const currentProtocol = window.location.protocol;
-    
-    // 현재 도메인이 suwonai.2jang.dev 또는 suwonai.2jang.dev인 경우 상대 경로 사용
-    if (currentHostname.includes('2jang.dev')) {
-        return '/route/stream';
-    }
-    
-    // localhost에서 개발하는 경우
-    if (currentHostname === 'localhost' || currentHostname === '127.0.0.1') {
-        // Vite 개발 서버 포트인 경우 nginx 프록시 경유
-        if (currentPort === '5173') {
-            return 'https://suwonai-backend.2jang.dev/route/stream';
-        }
-        // 다른 포트인 경우에도 nginx 프록시 경유 시도
-        return 'https://suwonai-backend.2jang.dev/route/stream';
-    }
-    
-    // IP 주소로 접근하는 경우
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(currentHostname)) {
-        return 'https://suwonai-backend.2jang.dev/route/stream';
-    }
-    
-    // 기본값: 상대 경로 (nginx 프록시 경유)
-    return '/route/stream';
-};
+// 서버 주소. 화면은 정적 호스팅(Cloudflare Pages)에 올라가므로 화면과 같은 주소로는 서버에 닿지 않는다.
+// 클릭 게임(ClickBattle.jsx), 길찾기(PathFinderPage.jsx)가 쓰는 서버와 같다.
+const API_BASE_URL = 'https://suwonai-backend.2jang.dev';
 
-// 🔧 기타 API URL들도 자동 감지
-const getApiBaseUrl = () => {
-    const currentHostname = window.location.hostname;
-    const currentProtocol = window.location.protocol;
-    
-    if (currentHostname.includes('2jang.dev')) {
-        return `${currentProtocol}//${currentHostname}`;
-    }
-    
-    if (currentHostname === 'localhost' || currentHostname === '127.0.0.1') {
-        return 'https://suwonai-backend.2jang.dev';
-    }
-    
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(currentHostname)) {
-        return 'https://suwonai-backend.2jang.dev';
-    }
-    
-    return window.location.origin;
-};
+// 챗봇 응답 API 주소
+const getApiUrl = () => `${API_BASE_URL}/route/stream`;
+
+// 그 밖의 API 가 쓰는 기본 주소
+const getApiBaseUrl = () => API_BASE_URL;
 
 // 🚀 API 클라이언트 클래스 (자동 감지 기반)
 class ApiClient {
