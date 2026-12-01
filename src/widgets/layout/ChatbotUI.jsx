@@ -12,6 +12,7 @@ import {
     CpuChipIcon,
 } from "@heroicons/react/24/solid";
 import { motion, AnimatePresence } from "framer-motion";
+import { readChatResponse } from "./chatStream";
 
 const initialMessagesForDebugging = [
     { id: 1, text: "안녕하세요! 저는 수원아이입니다. 무엇을 도와드릴까요?", sender: "bot" },
@@ -250,6 +251,9 @@ export function ChatbotUI() {
         const maxRetries = 3;
 
         while (retryCount <= maxRetries) {
+            // 이번 시도에서 답변을 한 글자라도 보여 줬는지. 보여 준 뒤에는 다시 요청하지 않는다(같은 답이 두 번 그려진다).
+            let shown = false;
+            let partial = "";
             try {
                 if (DEBUG_MODE) {
                     console.log(`🔄 API 호출 시도 ${retryCount + 1}/${maxRetries + 1}`);
@@ -259,43 +263,55 @@ export function ChatbotUI() {
                 // 🔧 자동 감지된 URL로 API 호출
                 const res = await apiClient.current.streamChat(currentUserInput);
 
-                const reader = res.body.getReader();
-                const decoder = new TextDecoder();
-                let result = "";
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    const chunk = decoder.decode(value, { stream: true });
-                    result += chunk;
-                }
-
-                // JSON 파싱 (옵션)
-                let parsed = result;
-                try {
-                    const json = JSON.parse(result);
-                    if (json.llmResponse) {
-                        parsed = json.llmResponse;
-                    }
-                } catch (e) {
-                    if (DEBUG_MODE) {
-                        console.warn("⚠️ 응답 파싱 실패 → 원본 그대로 출력");
-                    }
-                }
-
-                // 🧠 줄바꿈 포함된 최종 출력 텍스트
-                const formatted = formatBotResponse(parsed);
-
-                // 🔠 타자 효과 적용
-                await typewriterEffect(formatted, (char) => {
-                    setStreamingMessage((prev) => prev + char);
+                // 서버가 답변을 조각(SSE)으로 보내면 오는 대로 말풍선에 덧붙인다.
+                const { mode, text, error } = await readChatResponse(res, {
+                    onText: (soFar) => {
+                        shown = true;
+                        partial = soFar;
+                        setStreamingMessage(formatBotResponse(soFar));
+                    },
                 });
 
-                setMessages((prev) => [
-                    ...prev,
-                    { id: Date.now() + 1, text: formatted, sender: "bot" },
-                ]);
+                if (mode === "sse") {
+                    if (!text) {
+                        // 아무것도 받지 못했으면 다른 실패와 똑같이 다시 시도한다
+                        const emptyError = new Error(error || "빈 응답");
+                        emptyError.serverMessage = error;
+                        throw emptyError;
+                    }
+                    const formatted = formatBotResponse(text);
+                    setMessages((prev) => [
+                        ...prev,
+                        { id: Date.now() + 1, text: formatted, sender: "bot" },
+                        ...(error ? [{ id: Date.now() + 2, text: `⚠️ ${error}`, sender: "bot" }] : []),
+                    ]);
+                } else {
+                    // 예전 서버: 본문 전체가 답변이다. 다 받은 뒤 타자 효과로 보여 준다.
+                    let parsed = text;
+                    try {
+                        const json = JSON.parse(text);
+                        if (json.llmResponse) {
+                            parsed = json.llmResponse;
+                        }
+                    } catch (e) {
+                        if (DEBUG_MODE) {
+                            console.warn("⚠️ 응답 파싱 실패 → 원본 그대로 출력");
+                        }
+                    }
+
+                    // 🧠 줄바꿈 포함된 최종 출력 텍스트
+                    const formatted = formatBotResponse(parsed);
+
+                    // 🔠 타자 효과 적용
+                    await typewriterEffect(formatted, (char) => {
+                        setStreamingMessage((prev) => prev + char);
+                    });
+
+                    setMessages((prev) => [
+                        ...prev,
+                        { id: Date.now() + 1, text: formatted, sender: "bot" },
+                    ]);
+                }
                 setStreamingMessage("");
 
                 // 성공 시 연결 상태 업데이트
@@ -305,6 +321,17 @@ export function ChatbotUI() {
                 break;
 
             } catch (err) {
+                if (shown) {
+                    // 일부를 보여 준 뒤 끊겼다. 받은 데까지 남기고 끝낸다.
+                    setMessages((prev) => [
+                        ...prev,
+                        { id: Date.now() + 1, text: formatBotResponse(partial), sender: "bot" },
+                        { id: Date.now() + 2, text: "⚠️ 답변을 받는 중 연결이 끊겼습니다. 다시 질문해 주세요.", sender: "bot" },
+                    ]);
+                    setStreamingMessage("");
+                    setConnectionStatus('error');
+                    break;
+                }
                 retryCount++;
                 
                 if (DEBUG_MODE) {
@@ -318,7 +345,9 @@ export function ChatbotUI() {
                     // 모든 재시도 실패
                     let errorMessage = "⚠️ 서버 연결에 실패했습니다.";
                     
-                    if (err.name === 'AbortError') {
+                    if (err.serverMessage) {
+                        errorMessage = `⚠️ ${err.serverMessage}`;
+                    } else if (err.name === 'AbortError') {
                         errorMessage = "⏱️ 요청 시간이 초과되었습니다. 잠시 후 다시 시도해주세요.";
                     } else if (err.message.includes('HTTP error')) {
                         errorMessage = `🚫 서버 오류가 발생했습니다. (${err.message})`;
@@ -460,7 +489,7 @@ export function ChatbotUI() {
                                     {isStreaming && (
                                         <div className="flex justify-start items-center gap-2">
                                             <div className="max-w-[75%] p-3 rounded-xl shadow-sm bg-white text-black border border-blue-gray-100 rounded-bl-none">
-                                                <Typography variant="small" className="break-words">
+                                                <Typography variant="small" className="break-words whitespace-pre-wrap">
                                                     {streamingMessage}
                                                 </Typography>
                                                 <div className="flex items-center space-x-1 mt-[5px]">
