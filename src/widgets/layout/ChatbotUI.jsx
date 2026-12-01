@@ -219,8 +219,9 @@ export function ChatbotUI() {
     const toggleChatbot = () => setIsOpen(!isOpen);
 
     function formatBotResponse(text) {
-        // "숫자. "로 시작하는 패턴을 줄바꿈 처리
-        return text.replace(/(?<!^)(?=\s*\d+\.)/g, "\n");
+        // 한 줄 안에 붙어 나온 "숫자. " 목록만 줄을 바꾼다.
+        // 이미 줄이 바뀐 목록이나 3.5 같은 소수에는 손대지 않는다(예전 규칙은 빈 줄을 겹겹이 만들었다).
+        return text.replace(/(?<=\S)[ \t]+(?=\d+\.\s)/g, "\n");
     }
 
     const typewriterEffect = async (text, onChar) => {
